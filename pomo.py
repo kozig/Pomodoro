@@ -17,10 +17,10 @@ import tkinter as tk
 import tkinter.font as tkfont
 from playsound3 import playsound
 
-WORK_MIN = 45
-SHORT_BREAK_MIN = 15
-LONG_BREAK_MIN = 30
-POMOS_PER_LONG_BREAK = 2
+WORK_MIN =             45
+SHORT_BREAK_MIN =      15
+LONG_BREAK_MIN =       30
+POMOS_PER_LONG_BREAK = 4
 
 
 BG = "#1e1e2e"
@@ -38,21 +38,19 @@ TICK_MS = 100  # UI refresh interval
 
 
 # --- state ---------------------------------------------------------------
-# All mutable state lives in one dict that gets passed to every function.
-
+# All mutable state lives in one dict to initialize ui and gets passed to other functions
 def new_state():
     return {
         "phase": "work",
         "completed": 0,
         "running": False,
-        "remaining": PHASES["work"]["minutes"] * 60.0,
+        "remaining": WORK_MIN * 60.0, 
         "last": None,   # monotonic timestamp of last tick while running
         # widget handles are added by build_ui()
     }
 
-
 def duration(state):
-    return PHASES[state["phase"]]["minutes"] * 60.0
+    return phase_minutes(state, state["phase"]) * 60.0
 
 
 def toggle(state):
@@ -61,30 +59,39 @@ def toggle(state):
     redraw(state)
 
 
+
 def skip(state):
     advance(state)
 
 
+# FIX THIS -> Both reset and restart set pomo counter to zero
 def reset(state):
     """Full reset: back to a fresh, paused WORK session with the count cleared."""
     state["phase"] = "work"
     state["completed"] = 0
     state["running"] = False
     state["last"] = None
-    state["remaining"] = duration(state)
+    state["remaining"] = phase_minutes(state, state["phase"]) * 60
     redraw(state)
+
 
 def restart(state):
     """Restart clock, do not restart session"""
     state["completed"] = state["completed"]
     redraw(state)
-    
+
+
 def advance(state):
     if state["phase"] == "work":
         state["completed"] += 1
-        state["phase"] = ("long_break"
-                          if state["completed"] % POMOS_PER_LONG_BREAK == 0
-                          else "short_break")
+        try:
+            cycle = int(state["pomos_per_long_break"].get())
+        except (ValueError, KeyError):
+            cycle = POMOS_PER_LONG_BREAK
+
+        state["phase"] = ("long_break" 
+        if state["completed"] % cycle == 0 
+        else "short_break")
     else:
         state["phase"] = "work"
     state["remaining"] = duration(state)
@@ -109,7 +116,6 @@ def tick_loop(state):
 
 
 # --- output --------------------------------------------------------------
-
 def redraw(state):
     info = PHASES[state["phase"]]
     canvas = state["canvas"]
@@ -135,19 +141,18 @@ def chime(state):
     try:
         if state["phase"] == "short_break":
             playsound("what-a-good-boy.mp3", block=False)
-            
+
         elif state["phase"] == "work":
             playsound("rizz-sound-effect.mp3", block=False)
-            
+
         elif state["phase"] == "long_break":
             playsound("yeah-boiii-i-i-i.mp3", block=False)
-            
+
     except Exception:
         pass
 
 
 # --- UI construction ------------------------------------------------------
-
 def make_button(parent, text, cmd):
     b = tk.Button(
         parent, text=text, command=cmd, width=7, takefocus=0,
@@ -168,6 +173,31 @@ def build_ui(state):
 
     state["phase_var"] = tk.StringVar()
     state["count_var"] = tk.StringVar()
+
+# -- Settings --------------------------------------------------------------
+    settings = tk.LabelFrame(
+        root, text="Settings", bg=BG, fg=FG,
+        font=tkfont.Font(family="Segoe UI", size=10, weight="bold"),
+        padx=10, pady=6,
+    )
+    settings.pack(padx=20, pady=(12, 6), fill="x")
+
+    for key, label, default in [
+        ("work_min",  "Work (min)",        WORK_MIN),
+        ("short_min", "Short break (min)",  SHORT_BREAK_MIN),
+        ("long_min",  "Long break (min)",  LONG_BREAK_MIN),
+        ("pomos_per_long_break",  "Pomos per Long break (min)",  POMOS_PER_LONG_BREAK),
+    ]:
+        row = tk.Frame(settings, bg=BG)
+        row.pack(fill="x", pady=2)
+        tk.Label(row, text=label, bg=BG, fg=DIM, anchor="w",
+                 font=tkfont.Font(family="Segoe UI", size=9)).pack(side="left")
+        var = tk.StringVar(value=str(default))
+        tk.Entry(row, textvariable=var, width=5, justify="center",
+                 font=tkfont.Font(family="Consolas", size=10),
+                 bg=RING_BG, fg=FG, insertbackground=FG,
+                 relief="flat", bd=2).pack(side="right")
+        state[key] = var
 
     state["phase_lbl"] = tk.Label(
         root, textvariable=state["phase_var"], bg=BG,
@@ -210,6 +240,17 @@ def build_ui(state):
     root.bind("r", lambda e: reset(state))
     root.bind("R", lambda e: restart(state))
 
+def phase_minutes(state, phase):
+    lookup = {
+        "work":        "work_min",
+        "short_break": "short_min",
+        "long_break":  "long_min",
+    }
+    try:
+        return int(state[lookup[phase]].get())
+    except (ValueError, KeyError):
+        return PHASES[phase]["minutes"]  # fall back to defaults
+
 
 def main():
     state = new_state()
@@ -217,7 +258,7 @@ def main():
     redraw(state)
     state["root"].after(TICK_MS, tick_loop, state)
     state["root"].mainloop()
-    
+
 
 if __name__ == "__main__":
     main()
